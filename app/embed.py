@@ -9,15 +9,15 @@ from qdrant_client import models
 
 sys.path.insert(0, str(Path(__file__).parent / "app"))
 from rag import (COLLECTION, DIM, BM25Sparse, load_docs, page_content,
-                 qdrant_client, vector_store, voyage_embeddings)
+                 qdrant_client, vector_store, local_embeddings)
 
-BATCH = 3
+BATCH = 1000
 
 
-def add_with_retry(store, documents, ids, retries=8):
+def add_with_retry(store, documents, ids, retries=8, batch_size=128):
     for attempt in range(retries):
         try:
-            return store.add_documents(documents, ids=ids)
+            return store.add_documents(documents, ids=ids, batch_size=batch_size)
 
         except Exception as error:
             message = str(error).lower()
@@ -81,7 +81,7 @@ def main(client=None, dense=None):
 
     store = vector_store(
         client,
-        dense or voyage_embeddings(),
+        dense or local_embeddings(),
         BM25Sparse(docs)
     )
 

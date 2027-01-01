@@ -8,17 +8,17 @@ import re
 import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
-from langchain_voyageai import VoyageAIEmbeddings
-
+from functools import lru_cache
+from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_qdrant import QdrantVectorStore, RetrievalMode, SparseEmbeddings, SparseVector
 from qdrant_client import QdrantClient
 from dotenv import load_dotenv
 load_dotenv()
 
 DATA = Path(os.getenv("KNOWLEDGE_FILE", Path(__file__).resolve().parent.parent / "data/processed/knowledge.jsonl"))
-COLLECTION = "fastapi_docs_voyage_v2"
-MODEL = "voyage-4"
-DIM = 1024
+COLLECTION = "fastapi_docs_bge_v1"
+MODEL = "BAAI/bge-small-en-v1.5"
+DIM = 384
 
 STOP = set("""a an the and or of to in on for with at by from is are was were be it its this that these those
 as about into than then there here what which who when where why how do does did can could should would will
@@ -84,16 +84,21 @@ def vector_store(client, dense, sparse, mode=RetrievalMode.HYBRID):
         embedding=dense, vector_name="dense",
         sparse_embedding=sparse, sparse_vector_name="bm25",
         validate_collection_config=False)
-def voyage_embeddings():
-    api_key = os.getenv("VOYAGE_API_KEY")
-
-    if not api_key:
-        raise RuntimeError("VOYAGE_API_KEY is missing.")
-
-    return VoyageAIEmbeddings(
-        model=MODEL,
-        voyage_api_key=api_key,
-        output_dimension=DIM,
+@lru_cache(maxsize=1)
+def local_embeddings():
+    return HuggingFaceEmbeddings(
+        model_name=MODEL,
+        model_kwargs={
+            "device": "cpu"
+        },
+        encode_kwargs={
+            "normalize_embeddings": True,
+            "batch_size": 32
+        },
+        query_encode_kwargs={
+            "prompt": "Represent this sentence for searching relevant passages: ",
+            "normalize_embeddings": True
+        }
     )
 
 class Index:
@@ -103,7 +108,7 @@ class Index:
         self.docs = load_docs(path)
         self.sources = sorted({d["source"] for d in self.docs})
         client = client or qdrant_client()
-        dense = dense or gemini_embeddings()
+        dense = dense or local_embeddings()
         sparse = BM25Sparse(self.docs)
         self.stores = {name: vector_store(client, dense, sparse, mode) for name, mode in self.MODES.items()}
 
